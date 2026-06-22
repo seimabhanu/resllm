@@ -1,0 +1,1438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RES-LM: Resume Analysis</title>
+    <!-- PDF.js for local browser parsing -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    </script>
+    <style>
+        /* */
+        /* arXiv Minimalist Academic Theme */
+        :root {
+            --bg-color: #ffffff;
+            --text-color: #000000;
+            --link-color: #0000ee;
+            --link-hover: #b31b1b;
+            --border-color: #cccccc;
+            --panel-bg: #f9f9f9;
+            --header-bg: #eeeeee;
+            --header-accent: #b31b1b; /* Cornell Red */
+            --input-bg: #ffffff;
+            --input-text: #000000;
+        }
+
+        body.dark-mode {
+            --bg-color: #121212;
+            --text-color: #e0e0e0;
+            --link-color: #8ab4f8;
+            --link-hover: #ff9999;
+            --border-color: #444444;
+            --panel-bg: #1e1e1e;
+            --header-bg: #2a2a2a;
+            --header-accent: #ff6b6b;
+            --input-bg: #2a2a2a;
+            --input-text: #e0e0e0;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: "Times New Roman", Times, serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* */
+        /* Top Header */
+        header {
+            background-color: var(--header-bg);
+            border-top: 4px solid var(--header-accent);
+            border-bottom: 1px solid var(--border-color);
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-family: Arial, Helvetica, sans-serif;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 1.2rem;
+            font-weight: bold;
+        }
+
+        .header-controls {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            font-size: 0.9rem;
+        }
+
+        /* UI Elements */
+        input[type="password"], input[type="text"], textarea {
+            background: var(--input-bg);
+            color: var(--input-text);
+            border: 1px solid var(--border-color);
+            padding: 4px 8px;
+            font-family: monospace;
+        }
+
+        button {
+            background: #e0e0e0;
+            color: #000;
+            border: 1px solid #999;
+            padding: 4px 10px;
+            cursor: pointer;
+            font-family: Arial, sans-serif;
+            font-size: 0.85rem;
+        }
+        
+        body.dark-mode button {
+            background: #444;
+            color: #fff;
+            border-color: #666;
+        }
+
+        button:hover { background: #d0d0d0; }
+        body.dark-mode button:hover { background: #555; }
+
+        a { color: var(--link-color); text-decoration: none; cursor: pointer; }
+        a:hover { color: var(--link-hover); text-decoration: underline; }
+
+        /* API Key Indicator */
+        .api-container {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background-color: #777;
+            display: inline-block;
+            transition: all 0.3s ease;
+        }
+
+        .status-dot.connected {
+            background-color: #00ff00;
+            box-shadow: 0 0 8px 2px rgba(0, 255, 0, 0.6);
+        }
+
+        /* 3-Column Workspace */
+        main {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+
+        /* */
+        .panel {
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+        }
+
+        /* Left Sidebar (Uploads & Tabs) */
+        .sidebar {
+            width: 250px;
+            border-right: 1px solid var(--border-color);
+            background-color: var(--panel-bg);
+            padding: 15px;
+        }
+
+        .sidebar-tabs {
+            display: flex;
+            gap: 15px;
+            border-bottom: 1px solid var(--border-color);
+            margin-bottom: 15px;
+        }
+
+        .sidebar-tabs h2 {
+            font-size: 1rem;
+            margin: 0;
+            padding-bottom: 5px;
+            font-family: Arial, sans-serif;
+            cursor: pointer;
+            color: #777;
+            border-bottom: 2px solid transparent;
+            margin-bottom: -1px;
+        }
+
+        .sidebar-tabs h2.active {
+            color: var(--text-color);
+            border-bottom-color: var(--header-accent);
+        }
+
+        .sidebar-tabs h2:hover {
+            color: var(--text-color);
+        }
+        
+        .upload-section { margin-bottom: 20px; font-family: Arial, sans-serif; font-size: 0.9rem; }
+        .upload-section label {
+            display: block;
+            margin-top: 10px;
+            color: var(--header-accent);
+            font-weight: bold;
+            cursor: pointer;
+        }
+        
+        .doc-list { list-style-type: none; padding: 0; margin: 0; }
+        .doc-item {
+            padding: 8px;
+            border-bottom: 1px solid var(--border-color);
+            font-size: 0.9rem;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .doc-item.active { background-color: var(--bg-color); font-weight: bold; border-left: 3px solid var(--header-accent); }
+        .doc-item-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            width: 100%;
+        }
+        .doc-item-actions {
+            margin-left: 24px;
+            font-size: 0.8rem;
+        }
+        .doc-item-actions span {
+            color: var(--link-color);
+            cursor: pointer;
+        }
+        .doc-item-actions span:hover {
+            color: var(--link-hover);
+            text-decoration: underline;
+        }
+        .doc-name { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .doc-remove { color: var(--header-accent); cursor: pointer; font-family: sans-serif; font-size: 0.8rem; }
+
+        /* */
+        /* Interviews UI */
+        .interview-item {
+            padding: 10px 8px;
+        }
+        .interview-name {
+            font-family: Arial, sans-serif;
+            font-weight: bold;
+            color: var(--text-color);
+            margin-bottom: 4px;
+            word-break: break-word;
+        }
+        .interview-email {
+            font-family: Arial, sans-serif;
+            font-size: 0.85rem;
+            color: var(--link-color);
+            margin-bottom: 4px;
+            word-break: break-all;
+        }
+        .interview-source {
+            font-size: 0.8rem;
+            color: #777;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .schedule-btn {
+            background-color: var(--header-accent);
+            color: #fff;
+            border: none;
+            padding: 6px 10px;
+            font-size: 0.8rem;
+            cursor: pointer;
+            margin-top: 8px;
+            border-radius: 3px;
+            width: 100%;
+            font-weight: bold;
+        }
+        .schedule-btn:hover { background-color: #8b1515; color: #fff; }
+        body.dark-mode .schedule-btn { background-color: var(--header-accent); border-color: transparent;}
+        body.dark-mode .schedule-btn:hover { background-color: #e05e5e; }
+
+        .extract-profile-btn {
+            background-color: #555;
+            color: white;
+            border: 1px solid #777;
+            font-size: 0.75rem;
+            padding: 5px 8px;
+            margin-top: 8px;
+            cursor: pointer;
+            width: 100%;
+            text-align: center;
+            border-radius: 3px;
+            font-family: Arial, sans-serif;
+        }
+        body.dark-mode .extract-profile-btn {
+            background-color: #3a3a3a;
+            border-color: #555;
+        }
+        .extract-profile-btn:hover {
+            background-color: #666;
+        }
+
+        /* Center Viewer */
+        .viewer {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+        }
+        .empty-state { flex: 1; display: flex; align-items: center; justify-content: center; color: #777; font-style: italic; }
+
+        /* */
+        #pdf-container {
+            display: none;
+            flex-direction: column;
+            height: 100%;
+            background-color: #525659;
+            overflow: hidden;
+        }
+
+        .pdf-toolbar {
+            background-color: #323639;
+            padding: 8px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 15px;
+            color: #fff;
+            font-family: Arial, sans-serif;
+            font-size: 0.9rem;
+            flex-shrink: 0;
+            border-bottom: 1px solid #222;
+        }
+
+        .pdf-toolbar button {
+            background: #555;
+            color: #fff;
+            border: 1px solid #777;
+            padding: 4px 12px;
+            border-radius: 2px;
+        }
+
+        .pdf-toolbar button:hover { background: #666; }
+
+        .canvas-wrapper {
+            flex: 1;
+            overflow: auto;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            position: relative; /* Added for overlay positioning */
+        }
+
+        #pdf-canvas {
+            box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+            background: white;
+            max-width: 100%;
+        }
+        
+        /* Brief Summary Overlay Styles */
+        .brief-overlay {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 80%;
+            max-width: 600px;
+            background: var(--bg-color);
+            border: 1px solid var(--border-color);
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            border-radius: 8px;
+            padding: 20px;
+            z-index: 10;
+            display: none;
+            flex-direction: column;
+            font-family: Arial, sans-serif;
+            max-height: 80%;
+            overflow-y: auto;
+        }
+
+        .brief-overlay-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 2px solid var(--header-accent);
+            padding-bottom: 10px;
+            margin-bottom: 15px;
+        }
+
+        .brief-overlay-header h3 {
+            margin: 0;
+            color: var(--header-accent);
+        }
+
+        .close-brief-btn {
+            background: none;
+            border: none;
+            color: var(--text-color);
+            font-size: 1.5rem;
+            cursor: pointer;
+            padding: 0;
+            line-height: 1;
+        }
+
+        .brief-content {
+            font-size: 0.95rem;
+            line-height: 1.6;
+        }
+
+        /* */
+        /* Right Chatbot */
+        .chat-container {
+            width: 350px;
+            border-left: 1px solid var(--border-color);
+            background-color: var(--panel-bg);
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .chat-header {
+            padding: 10px 15px;
+            border-bottom: 1px solid var(--border-color);
+            font-family: Arial, sans-serif;
+            font-weight: bold;
+            font-size: 0.9rem;
+        }
+
+        .chat-history {
+            flex: 1;
+            padding: 15px;
+            overflow-y: auto;
+            font-size: 0.95rem;
+            line-height: 1.5;
+        }
+
+        .message { margin-bottom: 15px; }
+        .message.user { color: var(--header-accent); font-weight: bold; }
+        .message.model { color: var(--text-color); }
+        .message-content { margin-top: 4px; }
+        .citation-link { font-family: Arial, sans-serif; font-size: 0.85rem; font-weight: bold; background: #eee; border: 1px solid #ccc; padding: 0 4px; color: #000; text-decoration: none;}
+        body.dark-mode .citation-link { background: #333; border-color: #666; color: #fff;}
+
+        /* Scheduling Modal Styles */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.6);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease-in-out;
+        }
+        .modal-overlay.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .modal-content {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 24px;
+            width: 90%;
+            max-width: 380px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+            font-family: Arial, sans-serif;
+            position: relative;
+        }
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 2px solid var(--header-accent);
+            padding-bottom: 10px;
+            margin-bottom: 18px;
+        }
+        .modal-header h3 {
+            margin: 0;
+            color: var(--header-accent);
+            font-size: 1.15rem;
+        }
+        .modal-body {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .modal-field {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .modal-field label {
+            font-size: 0.85rem;
+            font-weight: bold;
+            color: #666;
+        }
+        body.dark-mode .modal-field label {
+            color: #aaa;
+        }
+        .modal-field input[type="date"], .modal-field input[type="time"] {
+            padding: 8px;
+            border: 1px solid var(--border-color);
+            background: var(--input-bg);
+            color: var(--input-text);
+            border-radius: 4px;
+            font-family: Arial, sans-serif;
+        }
+        .modal-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            margin-top: 20px;
+        }
+        .modal-actions button {
+            padding: 8px 14px;
+            border-radius: 4px;
+        }
+        .btn-primary {
+            background-color: var(--header-accent) !important;
+            color: white !important;
+            border: none !important;
+        }
+        .btn-primary:hover {
+            background-color: #8b1515 !important;
+        }
+        body.dark-mode .btn-primary:hover {
+            background-color: #e05e5e !important;
+        }
+
+        .chat-input-area {
+            padding: 10px;
+            border-top: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            background-color: var(--bg-color);
+        }
+
+        .chat-input-area textarea {
+            width: calc(100% - 18px);
+            resize: vertical;
+            min-height: 50px;
+            font-family: inherit;
+        }
+
+        .chat-input-area .tools { display: flex; justify-content: flex-end; }
+        
+        /* Loading indicator */
+        #parsing-status { font-family: Arial, sans-serif; font-size: 0.8rem; color: #777; margin-top: 5px; }
+        .loader { display: none; font-style: italic; color: var(--header-accent); margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>RES-LM: Resume Analysis</h1>
+        <div class="header-controls">
+            <div class="api-container">
+                <label for="api-key">API Key:</label>
+                <input type="password" id="api-key" placeholder="Gemini API Key..." oninput="checkApiKey()">
+                <div id="api-status" class="status-dot" title="Disconnected"></div>
+            </div>
+            <button onclick="toggleDarkMode()">Toggle Dark Mode</button>
+        </div>
+    </header>
+
+    <main>
+        <!-- Left: Documents & Interviews -->
+        <aside class="panel sidebar">
+            <div class="sidebar-tabs">
+                <h2 id="tab-sources" class="active" onclick="switchSidebarTab('sources')">Sources</h2>
+                <h2 id="tab-interviews" onclick="switchSidebarTab('interviews')">Interviews</h2>
+            </div>
+            
+            <div id="sources-view">
+                <div class="upload-section">
+                    <p style="margin:0; color: #666;">Provide PDFs for analysis.</p>
+                    <label for="pdf-upload">[Upload New Document]</label>
+                    <input type="file" id="pdf-upload" multiple accept="application/pdf" style="display: none;" onchange="handleFileUpload(event)">
+                    <div id="parsing-status"></div>
+                </div>
+
+                <ul class="doc-list" id="document-list">
+                    <!-- Document items will go here -->
+                </ul>
+            </div>
+
+            <div id="interviews-view" style="display: none;">
+                <p style="margin:0 0 10px 0; color: #666; font-size: 0.85rem;">Schedule interviews with candidates from your documents.</p>
+                <ul class="doc-list" id="interviews-list">
+                    <!-- Interview items will go here -->
+                </ul>
+            </div>
+        </aside>
+
+        <!-- Center: PDF Viewer -->
+        <section class="panel viewer">
+            <div id="empty-viewer" class="empty-state">No document selected.</div>
+            <div id="pdf-container">
+                <div class="pdf-toolbar">
+                    <button onclick="prevPage()">Previous</button>
+                    <span>Page: <span id="page-num"></span> / <span id="page-count"></span></span>
+                    <button onclick="nextPage()">Next</button>
+                </div>
+                <div class="canvas-wrapper" id="canvas-wrapper">
+                    <canvas id="pdf-canvas"></canvas>
+                    
+                    <div id="brief-overlay" class="brief-overlay">
+                        <div class="brief-overlay-header">
+                            <h3>Document Brief</h3>
+                            <button class="close-brief-btn" onclick="closeBriefOverlay()">&times;</button>
+                        </div>
+                        <div id="brief-content" class="brief-content">
+                            <!-- Summary content will be injected here -->
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Right: Chatbot -->
+        <aside class="panel chat-container">
+            <div class="chat-header">Analysis Chat</div>
+            
+            <div class="chat-history" id="chat-history">
+                <div style="text-align:center; color:#777; font-style:italic; margin-top: 50px;">
+                    Awaiting instructions.<br>Upload a paper and ask a query.
+                </div>
+            </div>
+            
+            <div id="chat-loader" class="loader">Querying Gemini...</div>
+
+            <div class="chat-input-area">
+                <textarea id="chat-input" placeholder="Ask about the document(s)..." onkeydown="handleEnter(event)"></textarea>
+                <div class="tools">
+                    <button onclick="sendChat()" id="send-btn" disabled>Submit Query</button>
+                </div>
+            </div>
+        </aside>
+    </main>
+
+    <!-- Interactive Scheduling Popup Modal -->
+    <div id="scheduler-modal" class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Schedule Interview</h3>
+                <button class="close-brief-btn" onclick="closeSchedulerModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div style="background: var(--panel-bg); padding: 10px; border-radius: 4px; border: 1px dashed var(--border-color);">
+                    <div id="scheduler-candidate-name" style="font-weight: bold; font-size: 1rem;">Candidate Name</div>
+                    <div id="scheduler-candidate-email" style="font-size: 0.85rem; color: var(--link-color); margin-top: 2px;">Email: -</div>
+                </div>
+                <div class="modal-field">
+                    <label for="schedule-date">Select Date</label>
+                    <input type="date" id="schedule-date" required>
+                </div>
+                <div class="modal-field">
+                    <label for="schedule-time">Select Time</label>
+                    <input type="time" id="schedule-time" required>
+                </div>
+            </div>
+            <div class="modal-actions">
+                <button onclick="closeSchedulerModal()">Cancel</button>
+                <button onclick="submitSchedule()" class="btn-primary">Submit Schedule</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // State
+        const state = {
+            documents: [], // { id, name, url, text, pageCount, selected, extractedSubject, extractedEmail, scheduledDate, scheduledTime }
+            activeDocId: null,
+            chatHistory: [], // { role: 'user'|'model', text: string }
+            activeSidebarTab: 'sources'
+        };
+
+        // DOM Elements
+        const el = {
+            apiKey: document.getElementById('api-key'),
+            apiStatus: document.getElementById('api-status'),
+            uploadInput: document.getElementById('pdf-upload'),
+            parsingStatus: document.getElementById('parsing-status'),
+            docList: document.getElementById('document-list'),
+            pdfContainer: document.getElementById('pdf-container'),
+            pdfCanvas: document.getElementById('pdf-canvas'),
+            pageNum: document.getElementById('page-num'),
+            pageCount: document.getElementById('page-count'),
+            emptyViewer: document.getElementById('empty-viewer'),
+            chatHistory: document.getElementById('chat-history'),
+            chatInput: document.getElementById('chat-input'),
+            sendBtn: document.getElementById('send-btn'),
+            chatLoader: document.getElementById('chat-loader'),
+            briefOverlay: document.getElementById('brief-overlay'),
+            briefContent: document.getElementById('brief-content')
+        };
+
+        /* */
+        function showNotification(message, type = 'info') {
+            let container = document.getElementById('toast-container');
+            if (!container) {
+                container = document.createElement('div');
+                container.id = 'toast-container';
+                container.style.position = 'fixed';
+                container.style.bottom = '20px';
+                container.style.right = '20px';
+                container.style.zIndex = '9999';
+                container.style.display = 'flex';
+                container.style.flexDirection = 'column';
+                container.style.gap = '10px';
+                document.body.appendChild(container);
+            }
+            
+            const toast = document.createElement('div');
+            toast.style.background = type === 'error' ? 'var(--header-accent)' : 'var(--panel-bg)';
+            toast.style.color = 'var(--text-color)';
+            toast.style.border = '1px solid var(--border-color)';
+            toast.style.padding = '12px 18px';
+            toast.style.borderRadius = '6px';
+            toast.style.boxShadow = '0 4px 15px rgba(0,0,0,0.15)';
+            toast.style.fontFamily = 'Arial, sans-serif';
+            toast.style.fontSize = '0.9rem';
+            toast.style.minWidth = '220px';
+            toast.style.maxWidth = '300px';
+            toast.style.transition = 'all 0.3s ease';
+            toast.style.opacity = '0';
+            toast.style.transform = 'translateY(20px)';
+            toast.innerText = message;
+            
+            container.appendChild(toast);
+            
+            // Trigger animation
+            setTimeout(() => {
+                toast.style.opacity = '1';
+                toast.style.transform = 'translateY(0)';
+            }, 10);
+            
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-20px)';
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+
+        /* */
+        // Sidebar Tabs Switcher
+        function switchSidebarTab(tabName) {
+            state.activeSidebarTab = tabName;
+            document.getElementById('tab-sources').classList.toggle('active', tabName === 'sources');
+            document.getElementById('tab-interviews').classList.toggle('active', tabName === 'interviews');
+            
+            document.getElementById('sources-view').style.display = tabName === 'sources' ? 'block' : 'none';
+            document.getElementById('interviews-view').style.display = tabName === 'interviews' ? 'block' : 'none';
+            
+            if (tabName === 'interviews') {
+                renderInterviewsList();
+            }
+        }
+
+        // PDF Rendering State
+        let renderPdfDoc = null;
+        let currentPageNum = 1;
+        let pageRendering = false;
+        let pageNumPending = null;
+        const scale = 1.3;
+
+        /* */
+        async function renderPage(num) {
+            pageRendering = true;
+            const page = await renderPdfDoc.getPage(num);
+            const viewport = page.getViewport({ scale: scale });
+            
+            const canvas = el.pdfCanvas;
+            const ctx = canvas.getContext('2d');
+            canvas.height = viewport.height;
+            canvas.width = viewport.width;
+
+            const renderContext = {
+                canvasContext: ctx,
+                viewport: viewport
+            };
+            
+            await page.render(renderContext).promise;
+            pageRendering = false;
+            
+            if (pageNumPending !== null) {
+                renderPage(pageNumPending);
+                pageNumPending = null;
+            }
+            el.pageNum.textContent = num;
+        }
+
+        function queueRenderPage(num) {
+            if (pageRendering) {
+                pageNumPending = num;
+            } else {
+                renderPage(num);
+            }
+        }
+
+        function prevPage() {
+            if (currentPageNum <= 1) return;
+            currentPageNum--;
+            queueRenderPage(currentPageNum);
+        }
+
+        function nextPage() {
+            if (currentPageNum >= renderPdfDoc.numPages) return;
+            currentPageNum++;
+            queueRenderPage(currentPageNum);
+        }
+
+        // Theme Toggle
+        function toggleDarkMode() {
+            document.body.classList.toggle('dark-mode');
+        }
+
+        // API Key Validation Visuals
+        function checkApiKey() {
+            const key = el.apiKey.value.trim();
+            if (key.length > 30) {
+                el.apiStatus.classList.add('connected');
+                el.apiStatus.title = "Connected";
+                updateChatAbility();
+            } else {
+                el.apiStatus.classList.remove('connected');
+                el.apiStatus.title = "Disconnected";
+                updateChatAbility();
+            }
+        }
+
+        function updateChatAbility() {
+            const hasKey = el.apiKey.value.trim().length > 30;
+            const hasInput = el.chatInput.value.trim().length > 0;
+            el.sendBtn.disabled = !(hasKey && hasInput);
+        }
+
+        el.chatInput.addEventListener('input', updateChatAbility);
+
+        /* */
+        // PDF Processing
+        async function handleFileUpload(event) {
+            const files = Array.from(event.target.files);
+            if (files.length === 0) return;
+
+            el.parsingStatus.innerText = "Initializing parser...";
+            
+            for (const file of files) {
+                if (file.type !== 'application/pdf') continue;
+                
+                try {
+                    el.parsingStatus.innerText = `Parsing: ${file.name}...`;
+                    const arrayBuffer = await file.arrayBuffer();
+                    
+                    // Slice the buffer so we can reuse it for both parsing and rendering
+                    const bufferCopy = arrayBuffer.slice(0);
+                    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                    
+                    let fullText = `<Document name="${file.name}">\n`;
+                    
+                    for (let i = 1; i <= pdf.numPages; i++) {
+                        const page = await pdf.getPage(i);
+                        const textContent = await page.getTextContent();
+                        const pageText = textContent.items.map(item => item.str).join(' ');
+                        fullText += `<Page number="${i}">\n${pageText}\n</Page>\n`;
+                    }
+                    fullText += `</Document>`;
+                    
+                    const newDoc = {
+                        id: Date.now() + Math.random().toString(),
+                        name: file.name,
+                        data: bufferCopy,
+                        text: fullText,
+                        pageCount: pdf.numPages,
+                        selected: true, // Documents are selected for context by default
+                        extractedSubject: null, // Will be populated by handleShowInBrief or extract button
+                        extractedEmail: null, // Will be populated by handleShowInBrief or extract button
+                        scheduledDate: null,
+                        scheduledTime: null
+                    };
+
+                    state.documents.push(newDoc);
+
+                    if (state.documents.length === 1) {
+                        selectDocument(newDoc.id);
+                    }
+                } catch (error) {
+                    console.error("Parse error:", error);
+                    showNotification(`Failed to parse ${file.name}`, 'error');
+                }
+            }
+
+            el.parsingStatus.innerText = "";
+            event.target.value = null; // reset input
+            renderDocList();
+            if (state.activeSidebarTab === 'interviews') renderInterviewsList();
+            updateChatAbility();
+        }
+
+        function renderDocList() {
+            el.docList.innerHTML = '';
+            state.documents.forEach(doc => {
+                const li = document.createElement('li');
+                li.className = `doc-item ${doc.id === state.activeDocId ? 'active' : ''}`;
+                
+                const headerDiv = document.createElement('div');
+                headerDiv.className = 'doc-item-header';
+
+                const leftDiv = document.createElement('div');
+                leftDiv.style.display = 'flex';
+                leftDiv.style.alignItems = 'center';
+                leftDiv.style.gap = '8px';
+                leftDiv.style.overflow = 'hidden';
+
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.title = 'Include in LLM Context';
+                checkbox.checked = doc.selected;
+                checkbox.onclick = (e) => {
+                    e.stopPropagation();
+                    doc.selected = checkbox.checked;
+                };
+
+                const nameSpan = document.createElement('span');
+                nameSpan.className = 'doc-name';
+                nameSpan.innerText = `${doc.name} (${doc.pageCount}p)`;
+                nameSpan.onclick = () => selectDocument(doc.id);
+
+                leftDiv.appendChild(checkbox);
+                leftDiv.appendChild(nameSpan);
+
+                const removeSpan = document.createElement('span');
+                removeSpan.className = 'doc-remove';
+                removeSpan.innerText = '[X]';
+                removeSpan.onclick = (e) => {
+                    e.stopPropagation();
+                    removeDocument(doc.id);
+                };
+
+                headerDiv.appendChild(leftDiv);
+                headerDiv.appendChild(removeSpan);
+                li.appendChild(headerDiv);
+
+                // Add the "Show in brief" action
+                const actionsDiv = document.createElement('div');
+                actionsDiv.className = 'doc-item-actions';
+                const briefLink = document.createElement('span');
+                briefLink.innerText = '↳ Show in brief';
+                briefLink.onclick = (e) => {
+                    e.stopPropagation();
+                    handleShowInBrief(doc.id);
+                };
+                actionsDiv.appendChild(briefLink);
+                li.appendChild(actionsDiv);
+
+                el.docList.appendChild(li);
+            });
+        }
+
+        function renderInterviewsList() {
+            const list = document.getElementById('interviews-list');
+            list.innerHTML = '';
+            
+            if (state.documents.length === 0) {
+                list.innerHTML = '<li class="doc-item" style="color:#777; font-style:italic; border:none; padding-left:0;">No candidates available. Upload sources first.</li>';
+                return;
+            }
+
+            state.documents.forEach(doc => {
+                const li = document.createElement('li');
+                li.className = 'doc-item interview-item';
+                
+                // Fallback to filename without .pdf if no subject has been extracted yet
+                const displayName = doc.extractedSubject || doc.name.replace(/\.pdf$/i, '');
+                const emailAddress = doc.extractedEmail || 'Not extracted yet';
+                
+                const nameDiv = document.createElement('div');
+                nameDiv.className = 'interview-name';
+                nameDiv.innerText = displayName;
+                
+                const emailDiv = document.createElement('div');
+                emailDiv.className = 'interview-email';
+                if (!doc.extractedEmail) {
+                    emailDiv.style.fontStyle = 'italic';
+                    emailDiv.style.color = '#777';
+                }
+                emailDiv.innerText = `Email: ${emailAddress}`;
+                
+                const sourceDiv = document.createElement('div');
+                sourceDiv.className = 'interview-source';
+                sourceDiv.innerText = `Source: ${doc.name}`;
+
+                li.appendChild(nameDiv);
+                li.appendChild(emailDiv);
+                li.appendChild(sourceDiv);
+
+                // If info has not been extracted, show quick extract button
+                if (!doc.extractedSubject || !doc.extractedEmail) {
+                    const extractBtn = document.createElement('button');
+                    extractBtn.className = 'extract-profile-btn';
+                    extractBtn.id = `extract-btn-${doc.id}`;
+                    extractBtn.innerText = 'Extract Profile Info';
+                    extractBtn.onclick = async (e) => {
+                        e.stopPropagation();
+                        await extractCandidateProfile(doc.id);
+                    };
+                    li.appendChild(extractBtn);
+                } else {
+                    // Render either the live scheduled badge or the interactive button
+                    if (doc.scheduledDate && doc.scheduledTime) {
+                        const badge = document.createElement('div');
+                        badge.style.marginTop = '8px';
+                        badge.style.padding = '6px 8px';
+                        badge.style.background = 'rgba(0, 200, 0, 0.08)';
+                        badge.style.border = '1px solid rgba(0, 180, 0, 0.3)';
+                        badge.style.borderRadius = '4px';
+                        badge.style.fontSize = '0.8rem';
+                        badge.style.display = 'flex';
+                        badge.style.flexDirection = 'column';
+                        badge.style.gap = '4px';
+
+                        const infoSpan = document.createElement('span');
+                        infoSpan.innerHTML = `📅 <strong>Scheduled:</strong> ${doc.scheduledDate} @ ${doc.scheduledTime}`;
+                        
+                        const actionSpan = document.createElement('span');
+                        actionSpan.innerText = '[Reschedule]';
+                        actionSpan.style.color = 'var(--link-color)';
+                        actionSpan.style.cursor = 'pointer';
+                        actionSpan.style.fontWeight = 'bold';
+                        actionSpan.onclick = () => {
+                            openSchedulerModal(doc.id);
+                        };
+
+                        const selectedSpan = document.createElement('span');
+                        selectedSpan.innerText = doc.isCandidateSelected ? '[✓ Selected]' : '[Mark Selected]';
+                        selectedSpan.style.color = doc.isCandidateSelected ? '#158b15' : 'var(--link-color)';
+                        selectedSpan.style.cursor = 'pointer';
+                        selectedSpan.style.fontWeight = 'bold';
+                        selectedSpan.onclick = () => {
+                            doc.isCandidateSelected = !doc.isCandidateSelected;
+                            showNotification(doc.isCandidateSelected ? `${displayName} has been marked as Selected!` : `Removed selection for ${displayName}.`);
+                            renderInterviewsList();
+                        };
+
+                        const actionsDiv = document.createElement('div');
+                        actionsDiv.style.display = 'flex';
+                        actionsDiv.style.gap = '15px';
+                        actionsDiv.style.marginTop = '4px';
+                        actionsDiv.appendChild(actionSpan);
+                        actionsDiv.appendChild(selectedSpan);
+
+                        badge.appendChild(infoSpan);
+                        badge.appendChild(actionsDiv);
+                        li.appendChild(badge);
+                    } else {
+                        const btn = document.createElement('button');
+                        btn.className = 'schedule-btn';
+                        btn.innerText = 'Schedule';
+                        btn.onclick = () => {
+                            openSchedulerModal(doc.id);
+                        };
+                        li.appendChild(btn);
+                    }
+                }
+                
+                list.appendChild(li);
+            });
+        }
+
+        // Scheduler Modal Handlers
+        let activeSchedulingDocId = null;
+
+        function openSchedulerModal(docId) {
+            const doc = state.documents.find(d => d.id === docId);
+            if (!doc) return;
+            
+            activeSchedulingDocId = docId;
+            const name = doc.extractedSubject || doc.name.replace(/\.pdf$/i, '');
+            const email = doc.extractedEmail || 'N/A';
+            
+            document.getElementById('scheduler-candidate-name').innerText = name;
+            document.getElementById('scheduler-candidate-email').innerText = `Email: ${email}`;
+            
+            // Default to previously scheduled details if rescheduling
+            document.getElementById('schedule-date').value = doc.scheduledDate || '';
+            document.getElementById('schedule-time').value = doc.scheduledTime || '';
+            
+            document.getElementById('scheduler-modal').classList.add('active');
+        }
+
+        function closeSchedulerModal() {
+            document.getElementById('scheduler-modal').classList.remove('active');
+            activeSchedulingDocId = null;
+        }
+
+        function submitSchedule() {
+            if (!activeSchedulingDocId) return;
+            
+            const selectedDate = document.getElementById('schedule-date').value;
+            const selectedTime = document.getElementById('schedule-time').value;
+            
+            if (!selectedDate || !selectedTime) {
+                showNotification("Please select a date and time for the interview.", "error");
+                return;
+            }
+            
+            const doc = state.documents.find(d => d.id === activeSchedulingDocId);
+            if (doc) {
+                doc.scheduledDate = selectedDate;
+                doc.scheduledTime = selectedTime;
+                
+                const name = doc.extractedSubject || doc.name.replace(/\.pdf$/i, '');
+                showNotification(`Interview scheduled successfully with ${name} on ${selectedDate} at ${selectedTime}!`);
+            }
+            
+            closeSchedulerModal();
+            renderInterviewsList();
+        }
+
+        /* */
+        async function extractCandidateProfile(docId) {
+            const doc = state.documents.find(d => d.id === docId);
+            if (!doc) return;
+
+            const apiKey = el.apiKey.value.trim();
+            if (!apiKey) {
+                showNotification("Please enter a Gemini API Key in the top header first.", 'error');
+                return;
+            }
+
+            const btn = document.getElementById(`extract-btn-${docId}`);
+            if (btn) {
+                btn.disabled = true;
+                btn.innerText = "Extracting...";
+                btn.style.opacity = '0.7';
+            }
+
+            const systemPrompt = `You are a helpful assistant. You must extract the candidate's main Name/Subject and their corresponding Email Address (mail id) from the provided text.
+            If either is not present, use "N/A".
+            Format your response strictly as JSON with "name" and "email" keys. Do not include any markdown formatting wrappers or backticks. Only return raw JSON.
+            Example:
+            {"name": "John Doe", "email": "john.doe@example.com"}`;
+
+            try {
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ role: 'user', parts: [{ text: doc.text }] }],
+                        systemInstruction: { parts: [{ text: systemPrompt }] },
+                        generationConfig: { 
+                            temperature: 0.1,
+                            responseMimeType: "application/json"
+                        }
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error("Gemini API retrieval failed");
+                }
+
+                const data = await response.json();
+                const modelText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (modelText) {
+                    const parsed = JSON.parse(modelText.trim());
+                    doc.extractedSubject = parsed.name || "N/A";
+                    doc.extractedEmail = parsed.email || "N/A";
+                    showNotification(`Extracted details for candidate: ${doc.extractedSubject}`);
+                }
+            } catch (e) {
+                console.error("Extraction error:", e);
+                doc.extractedSubject = doc.name.replace(/\.pdf$/i, '');
+                doc.extractedEmail = "N/A (extraction failed)";
+                showNotification("Failed to automatically parse candidate details.", "error");
+            } finally {
+                renderInterviewsList();
+                renderDocList();
+            }
+        }
+
+        /* */
+        async function selectDocument(id, pageNum = null) {
+            state.activeDocId = id;
+            const doc = state.documents.find(d => d.id === id);
+            
+            if (doc) {
+                el.emptyViewer.style.display = 'none';
+                el.pdfContainer.style.display = 'flex';
+                
+                try {
+                    renderPdfDoc = await pdfjsLib.getDocument({ data: doc.data.slice(0) }).promise;
+                    el.pageCount.textContent = renderPdfDoc.numPages;
+                    currentPageNum = pageNum ? parseInt(pageNum) : 1;
+                    queueRenderPage(currentPageNum);
+                } catch(e) {
+                    console.error("Error rendering PDF:", e);
+                }
+            } else {
+                el.emptyViewer.style.display = 'flex';
+                el.pdfContainer.style.display = 'none';
+            }
+            closeBriefOverlay(); // Ensure overlay is closed when switching docs
+            renderDocList();
+        }
+
+        function removeDocument(id) {
+            state.documents = state.documents.filter(d => d.id !== id);
+            if (state.activeDocId === id) {
+                if (state.documents.length > 0) {
+                    selectDocument(state.documents[0].id);
+                } else {
+                    selectDocument(null);
+                }
+            } else {
+                renderDocList();
+            }
+            if (state.activeSidebarTab === 'interviews') renderInterviewsList();
+            updateChatAbility();
+        }
+
+        window.jumpToCitation = function(docName, pageNum) {
+            const doc = state.documents.find(d => d.name === docName);
+            if (doc) {
+                selectDocument(doc.id, pageNum);
+            } else {
+                showNotification(`Document "${docName}" not found.`, 'error');
+            }
+            return false;
+        };
+
+        // Chat & Gemini Integration
+        function handleEnter(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (!el.sendBtn.disabled) {
+                    sendChat();
+                }
+            }
+        }
+
+        /* */
+        async function sendChat(predefinedPrompt = null) {
+            const userText = predefinedPrompt || el.chatInput.value.trim();
+            const apiKey = el.apiKey.value.trim();
+            if (!userText || !apiKey) return;
+
+            if (!predefinedPrompt) {
+                el.chatInput.value = '';
+                updateChatAbility();
+            }
+
+            // Clear empty state text on first message
+            if (state.chatHistory.length === 0) {
+                el.chatHistory.innerHTML = '';
+            }
+
+            // Append User Message
+            state.chatHistory.push({ role: 'user', text: userText });
+            appendMessage('user', userText);
+
+            el.chatLoader.style.display = 'block';
+            el.chatHistory.scrollTop = el.chatHistory.scrollHeight;
+
+            try {
+                // Only include documents that the user has checked off in the sidebar
+                const selectedDocs = state.documents.filter(d => d.selected);
+                const contextText = selectedDocs.length > 0 ? selectedDocs.map(d => d.text).join('\n\n') : "No documents selected.";
+
+                const systemPrompt = `You are resumeLLM, an AI mastered at analysing multiple resumes and to provide you the required information. 
+You are provided with PDF text extracted into XML tags indicating the document name and page number.
+
+<DOCUMENTS>
+${contextText}
+</DOCUMENTS>
+
+INSTRUCTIONS:
+1. Primarily use the provided documents to answer questions about the uploaded papers, explaining complex concepts simply so anyone can understand.
+2. MANDATORY: Every time you state a fact or reference from the provided documents, you MUST append an inline citation EXACTLY like this: [DocumentName.pdf, Page X].
+3. AGENTIC FALLBACK: If the query is generic, conversational, or not related to the attached documents, use your general knowledge to answer it helpfully.
+4. Always maintain your helpful, educational persona as resumeLLM.
+5. Use markdown for bolding (**text**) but keep formatting minimal.`;
+
+                const contents = state.chatHistory.map(msg => ({
+                    role: msg.role === 'user' ? 'user' : 'model',
+                    parts: [{ text: msg.text }]
+                }));
+
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents,
+                        systemInstruction: { parts: [{ text: systemPrompt }] },
+                        generationConfig: { temperature: 0.1 }
+                    })
+                });
+
+                if (!response.ok) {
+                    const err = await response.json();
+                    throw new Error(err.error?.message || 'API Error');
+                }
+
+                const data = await response.json();
+                const modelText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                if (modelText) {
+                    state.chatHistory.push({ role: 'model', text: modelText });
+                    appendMessage('model', modelText);
+                }
+            } catch (error) {
+                appendMessage('model', `**Error:** ${error.message}`);
+            } finally {
+                el.chatLoader.style.display = 'none';
+                el.chatHistory.scrollTop = el.chatHistory.scrollHeight;
+            }
+        }
+
+        /* */
+        function appendMessage(role, text) {
+            const msgDiv = document.createElement('div');
+            msgDiv.className = `message ${role}`;
+            
+            const label = document.createElement('div');
+            label.innerText = role === 'user' ? "Query:" : "Response:";
+            label.style.fontSize = '0.8rem';
+            label.style.textTransform = 'uppercase';
+            label.style.color = '#777';
+            
+            const content = document.createElement('div');
+            content.className = 'message-content';
+            content.innerHTML = parseMarkdownAndCitations(text);
+
+            msgDiv.appendChild(label);
+            msgDiv.appendChild(content);
+            el.chatHistory.appendChild(msgDiv);
+            el.chatHistory.scrollTop = el.chatHistory.scrollHeight;
+        }
+
+        function parseMarkdownAndCitations(text) {
+            // Escape basic HTML
+            let parsed = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            
+            // Parse bold (**text**)
+            parsed = parsed.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+            
+            // Parse line breaks
+            parsed = parsed.replace(/\n/g, '<br>');
+
+            // Parse Citations: [Filename.pdf, Page X]
+            const citeRegex = /\[([^,\]]+),\s*Page\s*(\d+)\]/g;
+            parsed = parsed.replace(citeRegex, (match, docName, pageNum) => {
+                const safeDocName = docName.replace(/'/g, "\\'").replace(/"/g, "&quot;");
+                return `<a href="#" class="citation-link" onclick="return jumpToCitation('${safeDocName}', ${pageNum});" title="Jump to page ${pageNum}">[${docName}, p.${pageNum}]</a>`;
+            });
+
+            return parsed;
+        }
+
+        function closeBriefOverlay() {
+            el.briefOverlay.style.display = 'none';
+        }
+
+        /* */
+        async function handleShowInBrief(id) {
+            const doc = state.documents.find(d => d.id === id);
+            if (!doc) return;
+            
+            // Ensure the document is selected and displayed
+            if (state.activeDocId !== id) {
+                await selectDocument(id);
+            }
+            if (!doc.selected) {
+                doc.selected = true;
+                renderDocList();
+            }
+
+            // Show loading state in the overlay
+            el.briefContent.innerHTML = `<div style="text-align: center; font-style: italic; color: var(--header-accent);">Extracting document details...</div>`;
+            el.briefOverlay.style.display = 'flex';
+
+            const apiKey = el.apiKey.value.trim();
+            if (!apiKey) {
+                el.briefContent.innerHTML = "Please enter an API key to use this feature.";
+                return;
+            }
+            
+            // Automatically send the query to the chat assistant as requested
+            sendChat(`Please provide a bulleted summary of the document: "${doc.name}"`);
+
+            const systemPrompt = `You are a helpful assistant. You must extract structured information from the provided document.
+            Extract the following details:
+            - Name of the person or Main Subject
+            - Corresponding Email Address (mail id) if available (otherwise "N/A")
+            - For each work experience/section: Name of the company/section, and the duration/years or key summary of that section.
+            
+            Format the response purely as a bulleted list using markdown. Do not include introductory text. Example format:
+            **Name/Subject:** [Extracted Name]
+            **Email:** [Extracted Email Address]
+            **Experience/Key Sections:**
+            * [Company/Section 1] ([Duration/Summary 1])
+            * [Company/Section 2] ([Duration/Summary 2])`;
+
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+            const options = {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ role: 'user', parts: [{ text: `Extract details from document "${doc.name}":\n\n${doc.text}` }] }],
+                    systemInstruction: { parts: [{ text: systemPrompt }] },
+                    generationConfig: { temperature: 0.2 }
+                })
+            };
+
+            try {
+                const response = await fetch(url, options);
+                
+                if (!response.ok) {
+                    const err = await response.json();
+                    throw new Error(err.error?.message || 'API Error');
+                }
+
+                const data = await response.json();
+                const modelText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                if (modelText) {
+                    el.briefContent.innerHTML = parseMarkdownAndCitations(modelText);
+                    
+                    // Extract the subject and email for the Interviews tab
+                    const nameMatch = modelText.match(/\*\*Name\/Subject:\*\*\s*(.+)/i);
+                    if (nameMatch && nameMatch[1]) {
+                        doc.extractedSubject = nameMatch[1].trim();
+                    }
+                    const emailMatch = modelText.match(/\*\*Email:\*\*\s*(.+)/i);
+                    if (emailMatch && emailMatch[1]) {
+                        doc.extractedEmail = emailMatch[1].trim();
+                    }
+
+                    // If the interviews list is currently open, refresh it
+                    if (state.activeSidebarTab === 'interviews') {
+                        renderInterviewsList();
+                    }
+                } else {
+                    el.briefContent.innerHTML = "Failed to extract brief. Please try again.";
+                }
+            } catch (error) {
+                el.briefContent.innerHTML = `<div style="color: var(--header-accent);"><strong>Error:</strong> ${error.message}</div>`;
+            }
+        }
+    </script>
+</body>
+</html>
